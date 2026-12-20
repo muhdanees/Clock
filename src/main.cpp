@@ -761,17 +761,33 @@ void checkClockAlerts(DateTime now) {
 
   // One short beep at the start of every hour. Avoid double-alerting
   // if a prayer time happens to fall at exactly HH:00.
-  uint32_t hourKey = now.unixtime() / 3600;
-  if (now.minute() == 0 && hourKey != lastHourlyChime) {
-    lastHourlyChime = hourKey;
-    if (!prayerAlertPlayed) {
+  // Hourly chime: beep count according to the hour
+uint32_t hourKey = now.unixtime() / 3600;
+
+if (now.minute() == 0 && hourKey != lastHourlyChime) {
+  lastHourlyChime = hourKey;
+
+  if (!prayerAlertPlayed) {
+    int beepCount = now.hour() % 12;
+
+    if (beepCount == 0) beepCount = 12;
+
+    Serial.println("Hourly chime");
+    Serial.printf("Hourly chime: %d beeps\n", beepCount);
+
+    for (int i = 0; i < beepCount; i++) {
       buzzerTone(2000);
       delay(200);
       buzzerTone(0);
-      Serial.println("Hourly chime");
+
+      if (i < beepCount - 1) {
+        delay(250);
+      }
     }
   }
 }
+
+} // End of checkClockAlerts()
 
 // =====================================================
 // 19. FETCH CITY LOCATION
