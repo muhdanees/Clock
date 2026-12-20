@@ -11,6 +11,7 @@
 #include <esp_timer.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include "driver/ledc.h"
 
 // =====================================================
 // 1. WIFI SETTINGS
@@ -38,7 +39,13 @@ const char* WIFI_PASS = "Anha#0881";
 
 #define BTN_MODE      32
 #define BTN_COLOR     33
-#define BUZZER_PIN    25
+// Differential passive buzzer: connect buzzer terminals between GPIO25 and GPIO26.
+#define BUZ_A         25
+#define BUZ_B         26
+#define CH_A          0
+#define CH_B          1
+#define BUZ_RES       10
+#define BUZ_SPEED_MODE LEDC_HIGH_SPEED_MODE
 
 #define DHT_TYPE      DHT22
 #define LEDS_PER_SEG  3
@@ -215,10 +222,30 @@ bool pressed(int pin, ButtonState &button) {
 
   return false;
 }
+// Drive the passive buzzer differentially for a stronger sound.
+// GPIO25 and GPIO26 use LEDC channels 0 and 1, which share timer 0.
+void buzzerTone(uint32_t freq) {
+  if (freq == 0) {
+    ledcWrite(BUZ_A, 0);
+    ledcWrite(BUZ_B, 0);
+    return;
+  }
+
+  ledcChangeFrequency(BUZ_A, freq, BUZ_RES);
+
+  uint32_t duty = 1U << (BUZ_RES - 1); // 50% duty cycle
+
+  // Start channel B half a period after channel A (opposite phase).
+  ledc_set_duty_with_hpoint(BUZ_SPEED_MODE, (ledc_channel_t)CH_A, duty, 0);
+  ledc_set_duty_with_hpoint(BUZ_SPEED_MODE, (ledc_channel_t)CH_B, duty, duty);
+  ledc_update_duty(BUZ_SPEED_MODE, (ledc_channel_t)CH_A);
+  ledc_update_duty(BUZ_SPEED_MODE, (ledc_channel_t)CH_B);
+}
+
 void beepModeButton() {
-  tone(BUZZER_PIN, 4100);
+  buzzerTone(4100);
   delay(200);
-  noTone(BUZZER_PIN);
+  buzzerTone(0);
 }
 
 // =====================================================
@@ -697,9 +724,9 @@ bool fetchPrayerTimes(DateTime now) {
 void playPrayerAlert() {
   // Three short beeps distinguish a prayer reminder from the hourly chime.
   for (int i = 0; i < 3; i++) {
-    tone(BUZZER_PIN, 2200);
+    buzzerTone(2200);
     delay(130);
-    noTone(BUZZER_PIN);
+    buzzerTone(0);
     if (i < 2) delay(100);
   }
 }
@@ -737,9 +764,9 @@ void checkClockAlerts(DateTime now) {
   if (now.minute() == 0 && hourKey != lastHourlyChime) {
     lastHourlyChime = hourKey;
     if (!prayerAlertPlayed) {
-      tone(BUZZER_PIN, 2000);
+      buzzerTone(2000);
       delay(200);
-      noTone(BUZZER_PIN);
+      buzzerTone(0);
       Serial.println("Hourly chime");
     }
   }
@@ -1630,8 +1657,12 @@ void setup() {
 
   pinMode(BTN_MODE, INPUT_PULLUP);
   pinMode(BTN_COLOR, INPUT_PULLUP);
-  pinMode(BUZZER_PIN, OUTPUT);
-  digitalWrite(BUZZER_PIN, LOW);
+
+  // Attach both buzzer pins to LEDC channels 0 and 1 (shared timer).
+  bool buzzerAReady = ledcAttachChannel(BUZ_A, 2000, BUZ_RES, CH_A);
+  bool buzzerBReady = ledcAttachChannel(BUZ_B, 2000, BUZ_RES, CH_B);
+  buzzerTone(0);
+  Serial.printf("Buzzer: %s\n", (buzzerAReady && buzzerBReady) ? "Differential driver ready" : "LEDC attach failed");
 
   if (USE_LDR) {
     analogReadResolution(12);
@@ -1732,9 +1763,9 @@ void setup() {
   server.on("/set", HTTP_GET, handleSettings);
   server.on("/test-buzzer", HTTP_GET, []() {
     Serial.println("WEB BUZZER TEST: command received");
-    tone(BUZZER_PIN, 2000);
+    buzzerTone(2000);
     delay(200);
-    noTone(BUZZER_PIN);
+    buzzerTone(0);
     Serial.println("WEB BUZZER TEST: completed");
     server.send(200, "text/plain", "Buzzer test completed");
   });
