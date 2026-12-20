@@ -64,6 +64,16 @@ const uint8_t DOT2 = 43;
 const uint8_t DAY_START = 86;
 const uint8_t PM_LED = 93;
 
+const uint8_t SEGMENT_START[7] = {
+  3,  // a (top)
+  6,  // b (upper-right)
+  9,  // c (lower-right)
+  12, // d (bottom)
+  15, // e (lower-left)
+  0,  // f (upper-left)
+  18  // g (middle)
+};
+
 const CRGB AM_COLOR = CRGB(0, 255, 0);
 const CRGB PM_COLOR = CRGB(255, 0, 0);
 
@@ -141,6 +151,8 @@ bool weatherReady = false;
 // Order: Fajr, Dhuhr, Asr, Maghrib, Isha.
 int prayerMinutes[5] = {-1, -1, -1, -1, -1};
 const char* prayerNames[5] = {"Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"};
+const char* prayerPreferenceKeys[5] = {"pFajr", "pDhuhr", "pAsr", "pMaghrib", "pIsha"};
+const char* prayerFormKeys[5] = {"fajr", "dhuhr", "asr", "maghrib", "isha"};
 bool prayerTimesReady = false;
 int prayerTimesDateKey = -1;
 bool prayerAutoMode = true; // true = download automatically; false = use web-entered times
@@ -156,13 +168,33 @@ String formatPrayerTimeInput(int minutes) {
   return String(value);
 }
 
-int parseTimeInput(String value) {
-  value.trim();
-  if (value.length() != 5 || value.charAt(2) != ':') return -1;
-  int h = value.substring(0, 2).toInt();
-  int m = value.substring(3, 5).toInt();
+int parseTimeInput(const String &value) {
+  String input = value;
+  input.trim();
+  if (input.length() != 5 || input.charAt(2) != ':') return -1;
+  int h = input.substring(0, 2).toInt();
+  int m = input.substring(3, 5).toInt();
   if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
   return h * 60 + m;
+}
+
+int parsePrayerMinutes(const String &value) {
+  String input = value;
+  input.trim();
+
+  // Aladhan may append a timezone label, e.g. "05:12 (IST)".
+  int space = input.indexOf(' ');
+  if (space >= 0) input = input.substring(0, space);
+
+  int colon = input.indexOf(':');
+  if (colon < 1 || input.length() < colon + 3) return -1;
+
+  int hour = input.substring(0, colon).toInt();
+  int minute = input.substring(colon + 1, colon + 3).toInt();
+
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return -1;
+
+  return hour * 60 + minute;
 }
 
 unsigned long lastOnlineUpdate = 0;
@@ -255,18 +287,6 @@ void beepModeButton() {
 void drawDigit(uint8_t pos, uint8_t mask) {
 
   if (pos > 3) return;
-
-  // Strip offset of each segment inside one digit.
-  // Order matches FONT bits: a, b, c, d, e, f, g
-  const uint8_t SEGMENT_START[7] = {
-    3,   // a (top):         LEDs 4–6
-    6,   // b (upper-right): LEDs 7–9
-    9,   // c (lower-right): LEDs 10–12
-    12,  // d (bottom):      LEDs 13–15
-    15,  // e (lower-left):  LEDs 16–18
-    0,   // f (upper-left):  LEDs 1–3
-    18   // g (middle):      LEDs 19–21
-  };
 
   for (uint8_t s = 0; s < 7; s++) {
 
@@ -632,25 +652,6 @@ int parseHHMM(const String &isoTime) {
 }
 
 
-int parsePrayerMinutes(String value) {
-
-  value.trim();
-
-  // Aladhan may append a timezone label, e.g. "05:12 (IST)".
-  int space = value.indexOf(' ');
-  if (space >= 0) value = value.substring(0, space);
-
-  int colon = value.indexOf(':');
-  if (colon < 1 || value.length() < colon + 3) return -1;
-
-  int hour = value.substring(0, colon).toInt();
-  int minute = value.substring(colon + 1, colon + 3).toInt();
-
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return -1;
-
-  return hour * 60 + minute;
-}
-
 int makeDateKey(DateTime t) {
   return t.year() * 10000 + t.month() * 100 + t.day();
 }
@@ -999,8 +1000,9 @@ void saveSettings() {
   prefs.putInt("mode", mode);
   prefs.putInt("preset", presetIndex);
   prefs.putBool("prayerAuto", prayerAutoMode);
-  const char* prayerKeys[5] = {"pFajr", "pDhuhr", "pAsr", "pMaghrib", "pIsha"};
-  for (int i = 0; i < 5; i++) prefs.putInt(prayerKeys[i], prayerMinutes[i]);
+  for (int i = 0; i < 5; i++) {
+    prefs.putInt(prayerPreferenceKeys[i], prayerMinutes[i]);
+  }
 
   prefs.end();
 }
@@ -1025,10 +1027,9 @@ void loadSettings() {
   use24h = prefs.getBool("h24", false);
   autoBright = prefs.getBool("auto", true);
   prayerAutoMode = prefs.getBool("prayerAuto", true);
-  const char* prayerKeys[5] = {"pFajr", "pDhuhr", "pAsr", "pMaghrib", "pIsha"};
   bool savedManualTimes = true;
   for (int i = 0; i < 5; i++) {
-    prayerMinutes[i] = prefs.getInt(prayerKeys[i], -1);
+    prayerMinutes[i] = prefs.getInt(prayerPreferenceKeys[i], -1);
     if (prayerMinutes[i] < 0 || prayerMinutes[i] >= 1440) savedManualTimes = false;
   }
   if (!prayerAutoMode && savedManualTimes) {
@@ -1606,12 +1607,11 @@ void handleSettings() {
 
   prayerAutoMode = server.hasArg("prayerAuto");
   if (!prayerAutoMode) {
-    const char* formKeys[5] = {"fajr", "dhuhr", "asr", "maghrib", "isha"};
     int entered[5];
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      entered[i] = server.hasArg(formKeys[i])
-        ? parseTimeInput(server.arg(formKeys[i])) : -1;
+      entered[i] = server.hasArg(prayerFormKeys[i])
+        ? parseTimeInput(server.arg(prayerFormKeys[i])) : -1;
       if (entered[i] < 0) valid = false;
     }
     if (valid) {
@@ -1792,10 +1792,6 @@ void loop() {
   static ButtonState modeButton;
   static ButtonState colorButton;
 
-
-  if (digitalRead(BTN_MODE) == LOW) {
-    Serial.println("MODE BUTTON PRESSED");
-  }
 
   // Mode button
 
