@@ -1,4 +1,4 @@
-# ESP32 Smart Namaz Clock
+# ESP32 Smart Digital Clock
 
 An IoT-based Smart Namaz Clock powered by ESP32, featuring a custom WS2812B LED display, automatic Islamic prayer timings, real-time clock synchronization, weather information, buzzer alerts, and a responsive web dashboard.
 
