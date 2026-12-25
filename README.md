@@ -115,7 +115,9 @@ The WS2812B LED strip operates using a regulated 5V power supply and receives it
 
 **Recommended data-line protection:**
 
-ESP32 GPIO 16 → 330Ω to 470Ω series resistor → WS2812B DIN.
+Connection: ESP32 GPIO 16 → 330Ω–470Ω resistor → WS2812B DIN.
+
+ **Note:** The current working prototype uses a direct GPIO 16 to DIN connection without a series resistor; the resistor is a recommended improvement, not an existing connection. ```
 
 The working prototype uses a direct GPIO 16 to DIN connection. The series resistor is a recommended improvement for signal integrity and protection.
 
